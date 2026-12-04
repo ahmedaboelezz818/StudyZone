@@ -1,4 +1,4 @@
-const CACHE_NAME = "studyzone-shell-v42";
+const CACHE_NAME = "studyzone-shell-v43";
 
 const APP_SHELL = [
   "./",

@@ -59,6 +59,8 @@
     "task_routines",
     "task_routine_days",
     "study_journal_entries",
+    // Manual + Pomodoro history is cached and queued for offline-first sync.
+    "study_sessions",
     "focus_distractions",
     "notifications",
     "profiles",
@@ -335,12 +337,51 @@
   function idFromUrl(url) {
     try {
       const parsed = new URL(url);
-      const id = parsed.searchParams.get("id");
-      if (id?.startsWith("eq.")) return decodeURIComponent(id.slice(3));
+      for (const field of ["id", "record_id", "idempotency_key"]) {
+        const value = parsed.searchParams.get(field);
+        if (value?.startsWith("eq.")) {
+          const id = decodeURIComponent(value.slice(3));
+          return field === "id" ? id : { field, value: id };
+        }
+      }
     } catch {
       /* ignore */
     }
     return null;
+  }
+
+  function matchesTarget(item, targetId, payload) {
+    if (!targetId && !payload) return false;
+    const keys = [
+      item?.id,
+      item?.record_id,
+      item?.idempotency_key,
+      payload?.id,
+      payload?.record_id,
+      payload?.idempotency_key,
+    ]
+      .filter((value) => value != null && value !== "")
+      .map(String);
+    if (typeof targetId === "object" && targetId) {
+      if (keys.includes(String(targetId.value))) return true;
+    } else if (targetId != null && keys.includes(String(targetId))) {
+      return true;
+    }
+    if (payload) {
+      if (
+        payload.id != null &&
+        item.idempotency_key != null &&
+        String(payload.id) === String(item.idempotency_key)
+      )
+        return true;
+      if (
+        payload.idempotency_key != null &&
+        item.idempotency_key != null &&
+        String(payload.idempotency_key) === String(item.idempotency_key)
+      )
+        return true;
+    }
+    return false;
   }
 
   function wantsSingleObject(request) {
@@ -372,6 +413,7 @@
       if (!next.created_at) next.created_at = now;
     }
     if (!next.updated_at) next.updated_at = now;
+    if (next.id != null && next.record_id == null) next.record_id = next.id;
     if (userId && !next.user_id && !TEAM_TABLES.has(table)) {
       next.user_id = userId;
     }
@@ -461,23 +503,21 @@
             insert: true,
             table,
           });
-          const index = rows.findIndex(
-            (item) => String(item.id) === String(row.id),
-          );
+          const index = rows.findIndex((item) => matchesTarget(item, targetId, row));
           if (index >= 0) rows[index] = mergeRow(rows[index], row);
           else rows.unshift(row);
         } else if (kind === "update") {
           rows = rows.map((item) => {
-            const matches =
-              targetId &&
-              (String(item.id) === String(targetId) ||
-                String(item.task_id) === String(targetId));
-            return matches ? mergeRow(item, serverRow || payload) : item;
+            const legacyTaskMatch =
+              targetId != null &&
+              typeof targetId !== "object" &&
+              String(item.task_id) === String(targetId);
+            return matchesTarget(item, targetId, payload) || legacyTaskMatch
+              ? mergeRow(item, serverRow || payload)
+              : item;
           });
         } else if (kind === "delete") {
-          rows = rows.filter(
-            (item) => !targetId || String(item.id) !== String(targetId),
-          );
+          rows = rows.filter((item) => !matchesTarget(item, targetId, payload));
         }
         entry.data = rows;
       } else if (data && typeof data === "object") {
@@ -1022,6 +1062,86 @@
     emit("user-cleared", { userId: id });
   }
 
+  function queueHeaders() {
+    return {
+      "content-type": "application/json",
+      prefer: "resolution=merge-duplicates,return=representation",
+      accept: "application/vnd.pgrst.object+json",
+      apikey: config.anonKey || "",
+      authorization: `Bearer ${currentAccessToken()}`,
+      "x-studyzone-user": currentUserId || "",
+    };
+  }
+
+  // Queue a generic table upsert. Manual study sessions use this path because
+  // the Pomodoro RPC only stores timer records. The row carries a stable
+  // idempotency_key, so replaying the queue can never create a duplicate.
+  async function queueTableUpsert(table, row, conflictKey = "idempotency_key") {
+    if (!currentUserId || !table || !row) return null;
+    const payload = { ...row };
+    if (!payload.id) payload.id = uuid();
+    if (!payload.updated_at) payload.updated_at = new Date().toISOString();
+    const url = `${supabaseOrigin}/rest/v1/${encodeURIComponent(table)}?on_conflict=${encodeURIComponent(conflictKey)}&select=*`;
+    const entry = {
+      id: uuid(),
+      userId: currentUserId,
+      table,
+      kind: "upsert",
+      method: "POST",
+      url,
+      body: payload,
+      headers: queueHeaders(),
+      queuedAt: Date.now(),
+      attempts: 0,
+      status: "pending",
+      lastError: "",
+    };
+    await putOne(QUEUE_STORE, entry);
+    await applyMutationToCache(currentUserId, table, "upsert", url, payload, null);
+    await refreshCounts();
+    emit("queued", { operation: entry });
+    void scheduleSync(500);
+    return entry;
+  }
+
+  async function queueTableDelete(table, match = {}, filters = {}) {
+    if (!currentUserId || !table) return null;
+    const params = new URLSearchParams();
+    for (const [field, value] of Object.entries(filters)) {
+      if (value !== undefined && value !== null && value !== "") {
+        params.set(field, `eq.${value}`);
+      }
+    }
+    // Never queue an unscoped table delete: an empty filter would otherwise
+    // ask PostgREST to remove every row the current user is allowed to see.
+    if (![...params.keys()].length) return null;
+    const url = `${supabaseOrigin}/rest/v1/${encodeURIComponent(table)}?${params.toString()}`;
+    const entry = {
+      id: uuid(),
+      userId: currentUserId,
+      table,
+      kind: "delete",
+      method: "DELETE",
+      url,
+      body: match && Object.keys(match).length ? match : null,
+      headers: {
+        ...queueHeaders(),
+        prefer: "return=minimal",
+        accept: "application/json",
+      },
+      queuedAt: Date.now(),
+      attempts: 0,
+      status: "pending",
+      lastError: "",
+    };
+    await putOne(QUEUE_STORE, entry);
+    await applyMutationToCache(currentUserId, table, "delete", url, entry.body, null);
+    await refreshCounts();
+    emit("queued", { operation: entry });
+    void scheduleSync(500);
+    return entry;
+  }
+
   async function queueFocusRecord(record) {
     if (!currentUserId || !record) return null;
     const url = `${supabaseOrigin}/rest/v1/rpc/${
@@ -1090,6 +1210,8 @@
     resolveConflict,
     getCachedTableData,
     queueFocusRecord,
+    queueTableUpsert,
+    queueTableDelete,
     readStoredSession,
     isOnline: () => state.online,
     refreshCounts,

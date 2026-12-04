@@ -7,137 +7,15 @@
     configured && window.supabase?.createClient
       ? window.supabase.createClient(config.url, config.anonKey)
       : null;
-  let subjects = [
-    {
-      id: "subject-calculus",
-      name: "Calculus II",
-      color: "#06D6A0",
-      credits: 4,
-      progress: 72,
-    },
-    {
-      id: "subject-algorithms",
-      name: "Algorithms",
-      color: "#75CDB1",
-      credits: 3,
-      progress: 81,
-    },
-    {
-      id: "subject-biology",
-      name: "Biology",
-      color: "#9ECDAF",
-      credits: 3,
-      progress: 64,
-    },
-    {
-      id: "subject-history",
-      name: "History",
-      color: "#C1D79D",
-      credits: 2,
-      progress: 55,
-    },
-  ];
-  const seededTasks = [
-    {
-      id: "demo-task-1",
-      title: "Discrete math problem set",
-      subject_id: "subject-algorithms",
-      subject: "Algorithms",
-      due_at: todayAt(17, 30),
-      priority: "high",
-      status: "in_progress",
-      estimated_minutes: 130,
-    },
-    {
-      id: "demo-task-2",
-      title: "Biology flashcards review",
-      subject_id: "subject-biology",
-      subject: "Biology",
-      due_at: tomorrowAt(9),
-      priority: "medium",
-      status: "not_started",
-      estimated_minutes: 75,
-    },
-    {
-      id: "demo-task-3",
-      title: "History essay outline",
-      subject_id: "subject-history",
-      subject: "History",
-      due_at: dayAtOffset(2, 16),
-      priority: "urgent",
-      status: "in_progress",
-      estimated_minutes: 105,
-    },
-    {
-      id: "demo-task-4",
-      title: "Calculus revision quiz",
-      subject_id: "subject-calculus",
-      subject: "Calculus II",
-      due_at: dayAtOffset(3, 20),
-      priority: "low",
-      status: "completed",
-      estimated_minutes: 45,
-    },
-  ];
-  let activity = [
-    { day: "Mon", hours: 2.8 },
-    { day: "Tue", hours: 3.4 },
-    { day: "Wed", hours: 2.5 },
-    { day: "Thu", hours: 4.1 },
-    { day: "Fri", hours: 3.7 },
-    { day: "Sat", hours: 5.2 },
-    { day: "Sun", hours: 2.1 },
-  ];
-  let goals = [
-    {
-      title: "Finish revision pack",
-      progress: 78,
-      due: "5 days",
-      detail: "Review key topics before the assessment",
-    },
-    {
-      title: "Keep weekly study rhythm",
-      progress: 86,
-      due: "2 days",
-      detail: "Reach 12 focused hours this week",
-    },
-    {
-      title: "Submit essay draft",
-      progress: 64,
-      due: "1 week",
-      detail: "Complete the outline and first draft",
-    },
-  ];
-  let schedule = [
-    {
-      day: "Monday",
-      time: "08:00",
-      title: "Limits and derivatives",
-      subject: "Calculus II",
-      length: "90 min",
-    },
-    {
-      day: "Tuesday",
-      time: "17:00",
-      title: "Graphs + shortest path",
-      subject: "Algorithms",
-      length: "105 min",
-    },
-    {
-      day: "Wednesday",
-      time: "19:00",
-      title: "Cell structure review",
-      subject: "Biology",
-      length: "75 min",
-    },
-    {
-      day: "Thursday",
-      time: "15:30",
-      title: "Essay drafting sprint",
-      subject: "History",
-      length: "90 min",
-    },
-  ];
+  // A brand-new workspace starts empty. Real subjects and tasks are loaded
+  // from the signed-in Supabase account; no demo rows are ever injected.
+  let subjects = [];
+  const seededTasks = [];
+  let activity = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+    (day) => ({ day, hours: 0 }),
+  );
+  let goals = [];
+  let schedule = [];
   const achievementCatalog = [
     {
       code: "first-task",
@@ -210,26 +88,9 @@
       reward: 500,
     },
   ];
-  let examResults = [
-    { subject: "Algorithms", score: 88 },
-    { subject: "Calculus II", score: 92 },
-    { subject: "Biology", score: 84 },
-    { subject: "History", score: 78 },
-  ];
-  let sampleFiles = [
-    { name: "calculus-derivatives.pdf", type: "PDF", subject: "Calculus II" },
-    { name: "algo-graphs-notes.md", type: "Notes", subject: "Algorithms" },
-    { name: "biology-diagrams.png", type: "Image", subject: "Biology" },
-  ];
-  let sampleNotes = [
-    {
-      title: "Core theorem summary",
-      subject: "Algorithms",
-      updated: "2 hours ago",
-    },
-    { title: "Cell structure recall", subject: "Biology", updated: "Today" },
-    { title: "Essay thesis points", subject: "History", updated: "Yesterday" },
-  ];
+  let examResults = [];
+  let sampleFiles = [];
+  let sampleNotes = [];
   const previewSchedule = schedule;
   const previewActivity = activity;
   const previewGoals = goals;
@@ -238,10 +99,14 @@
   const previewNotes = sampleNotes;
   const storageKey = "studyflow.tasks.v1";
   const authPromptStorageKey = "studyzone.auth-prompt-seen";
+  // Declared before readLocalTasks() so signed-out starts never touch a cached
+  // account workspace.
+  let session = null;
   let tasks = readLocalTasks();
   let currentPage = "dashboard";
   let lastRenderedPage = "";
   let authMode = "signin";
+  let authRecoveryMode = false;
   let deferredInstallPrompt = null;
   let pwaInstalled = false;
   let pwaUpdateWorker = null;
@@ -444,6 +309,9 @@
   let distractionFree = false;
   let focusDataError = "";
   let focusSaving = false;
+  let manualStudyEditingKey = null;
+  let manualStudySaving = false;
+  const manualStudySavesInFlight = new Set();
   const focusRecordSavesInFlight = new Set();
   const focusText = {
     en: {
@@ -634,7 +502,6 @@
       emptySubject: "دراسة مستقلة",
     },
   };
-  let session = null;
   let accountProfile = null;
   let adminAuthorization = { status: "unknown", userId: null };
   let adminVerificationRequest = 0;
@@ -946,7 +813,8 @@
     };
     focusRecords.forEach((record) => {
       if (!record.completed || record.session_type !== "focus") return;
-      addYear(record.ended_at || record.started_at);
+      const key = studyRecordDateKey(record);
+      if (key) addYear(new Date(`${key}T12:00:00`));
     });
     tasks.forEach((task) => {
       if (task.status !== "completed" || task.routine_id || !task.completed_at)
@@ -994,14 +862,11 @@
     const focusSeen = new Set();
     focusRecords.forEach((record) => {
       if (!record.completed || record.session_type !== "focus") return;
-      const ended = new Date(record.ended_at || record.started_at);
-      if (Number.isNaN(ended.getTime())) return;
-      const day = map.get(dateKey(ended));
+      const recordKey = studyRecordDateKey(record);
+      if (!recordKey) return;
+      const day = map.get(recordKey);
       if (!day) return;
-      const signature =
-        record.id != null
-          ? `id:${record.id}`
-          : `${record.started_at || ""}|${record.ended_at || ""}|${record.duration_seconds || 0}`;
+      const signature = studyRecordKey(record);
       if (focusSeen.has(signature)) return;
       focusSeen.add(signature);
       day.focusSessions += 1;
@@ -2195,8 +2060,9 @@
     admin: "مدير",
     "STUDY STREAK": "أيام الدراسة المتتالية",
     "12 days": "١٢ يومًا",
-    "Student account": "حساب طالب",
-    "Demo workspace": "مساحة تجريبية",
+    "Not signed in": "لم تسجّل الدخول",
+    "Signed out": "تم تسجيل الخروج",
+    "Not configured": "غير مهيأ",
     "Supabase ready": "Supabase جاهز",
     "Supabase connected": "تم الاتصال بـSupabase",
     "Open navigation": "فتح قائمة التنقل",
@@ -3270,6 +3136,9 @@
   }
 
   function readLocalTasks() {
+    // Signed-out sessions must never inherit the previous account's task cache
+    // (or any demo rows). Only a real signed-in user hydrates tasks.
+    if (!session?.user?.id) return [];
     try {
       const saved = localStorage.getItem(storageKey);
       if (!saved) return seededTasks.map((task) => ({ ...task }));
@@ -4745,6 +4614,7 @@
         </div>
         <div class="sz-hero-actions">
           <button class="button button-primary" data-action="new-task" data-date="${todayKey}">＋ ${tr("New task", "مهمة جديدة")}</button>
+          <button class="button button-secondary" data-action="manual-study-open">✎ ${tr("Log study", "تسجيل دراسة")}</button>
           <button class="button button-secondary" data-navigate="focus">◷ ${tr("Start focus", "ابدأ التركيز")}</button>
         </div>
       </div>
@@ -10997,8 +10867,10 @@
   }
 
   function getFocusStats(now = new Date()) {
-    const completed = focusRecords.filter(
-      (record) => record.session_type === "focus" && record.completed,
+    const completed = uniqueStudyRecords(
+      focusRecords.filter(
+        (record) => record.session_type === "focus" && record.completed,
+      ),
     );
     const todayKey = localDateKey(now);
     const weekStart = new Date(
@@ -11016,16 +10888,17 @@
     const durations = completed
       .map((record) => ({
         started: new Date(record.started_at),
+        key: studyRecordDateKey(record),
         seconds: Math.max(0, Number(record.duration_seconds || 0)),
       }))
-      .filter((record) => !Number.isNaN(record.started.getTime()));
+      .filter((record) => Boolean(record.key));
     const todayRecords = durations.filter(
-      (record) => localDateKey(record.started) === todayKey,
+      (record) => record.key === todayKey,
     );
     const weekSeconds =
       durations
         .filter(
-          (record) => record.started >= weekStart && record.started <= now,
+          (record) => record.key >= localDateKey(weekStart) && record.key <= todayKey,
         )
         .reduce((sum, record) => sum + record.seconds, 0) +
       (focusSession.type === "focus" &&
@@ -11040,9 +10913,7 @@
       localDateKey(new Date(focusSession.startedAt)) === todayKey
         ? runningSeconds
         : 0);
-    const dayKeys = new Set(
-      durations.map((record) => localDateKey(record.started)),
-    );
+    const dayKeys = new Set(durations.map((record) => record.key));
     if (runningSeconds && focusSession.startedAt)
       dayKeys.add(localDateKey(new Date(focusSession.startedAt)));
     const streakAnchor = dayKeys.has(todayKey)
@@ -11063,9 +10934,7 @@
       );
       const daySeconds =
         durations
-          .filter(
-            (record) => localDateKey(record.started) === localDateKey(date),
-          )
+          .filter((record) => record.key === localDateKey(date))
           .reduce((sum, record) => sum + record.seconds, 0) +
         (focusSession.type === "focus" &&
         focusSession.startedAt &&
@@ -11112,8 +10981,7 @@
           pendingIds.has(record.idempotency_key)
         )
           return sum;
-        const endedAt = new Date(record.ended_at || record.started_at);
-        return localDateKey(endedAt) === key
+        return studyRecordDateKey(record) === key
           ? sum + Math.max(0, Number(record.duration_seconds) || 0)
           : sum;
       }, 0);
@@ -11124,6 +10992,647 @@
         hours: seconds / 3600,
       };
     });
+  }
+
+  // ---- Manual study sessions ------------------------------------------------
+  // Manual entries reuse study_sessions with session_type="focus" so every
+  // existing analytics path includes them exactly once. The source column and
+  // the "manual:" idempotency prefix make the origin explicit for older rows.
+  const STUDY_SESSION_BASE_COLUMNS =
+    "id,idempotency_key,session_type,started_at,ended_at,duration_seconds,completed,subject_id,task_id,updated_at";
+  const STUDY_SESSION_MANUAL_COLUMNS =
+    `${STUDY_SESSION_BASE_COLUMNS},source,session_date,notes`;
+
+  function isMissingStudySessionColumn(error) {
+    const code = String(error?.code || "");
+    const message = String(error?.message || "");
+    return (
+      code === "PGRST204" ||
+      /column .* does not exist|schema cache|record .* has no field/i.test(message)
+    );
+  }
+
+  function isManualStudyRecord(record) {
+    return Boolean(
+      record &&
+        (record.source === "manual" ||
+          String(record.idempotency_key || "").startsWith("manual:")),
+    );
+  }
+
+  function studyRecordKey(record) {
+    if (!record) return "";
+    return String(
+      record.idempotency_key ||
+        record.record_id ||
+        record.id ||
+        `${record.started_at || ""}|${record.ended_at || ""}|${record.duration_seconds || 0}`,
+    );
+  }
+
+  function studyRecordDateKey(record) {
+    const sessionDate = String(record?.session_date || "");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) return sessionDate;
+    const timestamp = record?.ended_at || record?.started_at;
+    if (!timestamp) return "";
+    const date = new Date(timestamp);
+    return Number.isNaN(date.getTime()) ? "" : localDateKey(date);
+  }
+
+  function uniqueStudyRecords(records) {
+    const map = new Map();
+    (records || []).forEach((record) => {
+      if (!record) return;
+      const key = studyRecordKey(record);
+      if (!key) return;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, record);
+        return;
+      }
+      const existingAt = new Date(existing.updated_at || 0).getTime() || 0;
+      const nextAt = new Date(record.updated_at || 0).getTime() || 0;
+      if (nextAt >= existingAt) map.set(key, record);
+    });
+    return [...map.values()];
+  }
+
+  function manualStudyStorageKey(userId = session?.user?.id) {
+    return userId ? `studyflow.manual.v1.user-${userId}` : "";
+  }
+
+  function readManualStudyStore() {
+    const empty = { records: [], deleted: {} };
+    const key = manualStudyStorageKey();
+    if (!key) return empty;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || "null");
+      if (!parsed || typeof parsed !== "object") return empty;
+      return {
+        records: Array.isArray(parsed.records) ? parsed.records : [],
+        deleted:
+          parsed.deleted && typeof parsed.deleted === "object"
+            ? parsed.deleted
+            : {},
+      };
+    } catch (error) {
+      console.error("Could not read local manual study records.", error);
+      return empty;
+    }
+  }
+
+  function writeManualStudyStore(store) {
+    const key = manualStudyStorageKey();
+    if (!key) return;
+    try {
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          records: Array.isArray(store.records) ? store.records : [],
+          deleted:
+            store.deleted && typeof store.deleted === "object"
+              ? store.deleted
+              : {},
+        }),
+      );
+    } catch (error) {
+      console.error("Could not persist local manual study records.", error);
+    }
+  }
+
+  function mergeManualStudyRecords(remoteRecords) {
+    const store = readManualStudyStore();
+    const deleted = store.deleted || {};
+    const map = new Map();
+    const addRemote = (record) => {
+      if (!record) return;
+      const key = studyRecordKey(record);
+      if (!key || deleted[key]) return;
+      map.set(key, record);
+    };
+    (remoteRecords || []).forEach(addRemote);
+    (store.records || []).forEach((record) => {
+      if (!record) return;
+      const key = studyRecordKey(record);
+      if (!key || deleted[key]) return;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, record);
+        return;
+      }
+      const existingAt = new Date(existing.updated_at || 0).getTime() || 0;
+      const localAt = new Date(record.updated_at || 0).getTime() || 0;
+      if (record.sync_status !== "synced" || localAt >= existingAt)
+        map.set(key, {
+          ...existing,
+          ...record,
+          source: record.source || existing.source || "manual",
+        });
+    });
+    return [...map.values()].sort(
+      (a, b) =>
+        new Date(b.ended_at || b.started_at || 0) -
+        new Date(a.ended_at || a.started_at || 0),
+    );
+  }
+
+  function manualStudyPayload(record, includeOptionalColumns = true) {
+    const payload = {
+      ...(record.id ? { id: record.id } : {}),
+      user_id: session?.user?.id || record.user_id || null,
+      idempotency_key: record.idempotency_key,
+      session_type: "focus",
+      started_at: record.started_at,
+      ended_at: record.ended_at,
+      duration_seconds: record.duration_seconds,
+      completed: true,
+      subject_id: record.subject_id || null,
+      task_id: record.task_id || null,
+      updated_at: new Date().toISOString(),
+    };
+    if (includeOptionalColumns) {
+      payload.source = "manual";
+      payload.session_date = record.session_date || studyRecordDateKey(record);
+      payload.notes = record.notes || null;
+    }
+    return payload;
+  }
+
+  async function writeManualStudyRecord(record) {
+    if (!supabase || !session) return { ok: false, error: null };
+    const send = (includeOptionalColumns) =>
+      supabase
+        .from("study_sessions")
+        .upsert(manualStudyPayload(record, includeOptionalColumns), {
+          onConflict: "idempotency_key",
+        })
+        .select(
+          includeOptionalColumns
+            ? STUDY_SESSION_MANUAL_COLUMNS
+            : STUDY_SESSION_BASE_COLUMNS,
+        )
+        .single();
+    let result = await send(true);
+    if (result.error && isMissingStudySessionColumn(result.error)) {
+      result = await send(false);
+    }
+    return result;
+  }
+
+  async function queueManualStudyRecord(record) {
+    const offline = window.StudyZoneOffline;
+    if (!offline?.queueTableUpsert) return false;
+    try {
+      await offline.queueTableUpsert(
+        "study_sessions",
+        manualStudyPayload(record, true),
+        "idempotency_key",
+      );
+      return true;
+    } catch (error) {
+      console.warn("Could not queue manual study session.", error);
+      return false;
+    }
+  }
+
+  function refreshManualStudyViews() {
+    focusRecords = uniqueStudyRecords(focusRecords);
+    persistFocusState();
+    updateActivityFromFocusRecords();
+    if (["dashboard", "focus", "analytics"].includes(currentPage))
+      scheduleRender();
+    void window.StudyZoneApp?.syncWidgets?.();
+  }
+
+  async function persistManualStudyRecord(record) {
+    if (!record?.idempotency_key) return { ok: false };
+    const key = record.idempotency_key;
+    if (manualStudySavesInFlight.has(key)) return { ok: false, busy: true };
+    manualStudySavesInFlight.add(key);
+    const pendingRecord = {
+      ...record,
+      source: "manual",
+      session_date: record.session_date || studyRecordDateKey(record),
+      updated_at: record.updated_at || new Date().toISOString(),
+      sync_status: "pending",
+    };
+    const store = readManualStudyStore();
+    store.records = [
+      ...store.records.filter((item) => studyRecordKey(item) !== key),
+      pendingRecord,
+    ];
+    delete store.deleted[key];
+    writeManualStudyStore(store);
+    focusRecords = [
+      pendingRecord,
+      ...focusRecords.filter((item) => studyRecordKey(item) !== key),
+    ];
+    refreshManualStudyViews();
+    if (!session) {
+      manualStudySavesInFlight.delete(key);
+      return { ok: true, localOnly: true };
+    }
+    const offlineNow =
+      navigator.onLine === false ||
+      window.StudyZoneOffline?.isOnline?.() === false;
+    if (offlineNow) {
+      const queued = await queueManualStudyRecord(pendingRecord);
+      manualStudySavesInFlight.delete(key);
+      return { ok: true, queued, offline: true };
+    }
+    let result;
+    try {
+      result = await writeManualStudyRecord(pendingRecord);
+    } catch (error) {
+      result = { error };
+    }
+    if (result?.error) {
+      console.error("Could not save manual study session.", result.error);
+      const queued = await queueManualStudyRecord(pendingRecord);
+      manualStudySavesInFlight.delete(key);
+      return { ok: true, queued, error: result.error };
+    }
+    const savedRow = result?.data || {};
+    const savedRecord = {
+      ...pendingRecord,
+      ...savedRow,
+      source: "manual",
+      session_date:
+        savedRow.session_date || pendingRecord.session_date,
+      sync_status: "synced",
+      updated_at: savedRow.updated_at || pendingRecord.updated_at,
+    };
+    const latestStore = readManualStudyStore();
+    latestStore.records = [
+      ...latestStore.records.filter((item) => studyRecordKey(item) !== key),
+      savedRecord,
+    ];
+    writeManualStudyStore(latestStore);
+    focusRecords = [
+      savedRecord,
+      ...focusRecords.filter((item) => studyRecordKey(item) !== key),
+    ];
+    manualStudySavesInFlight.delete(key);
+    refreshManualStudyViews();
+    return { ok: true };
+  }
+
+  async function syncManualStudyQueue() {
+    if (!session || !supabase) return;
+    if (
+      navigator.onLine === false ||
+      window.StudyZoneOffline?.isOnline?.() === false
+    )
+      return;
+    const store = readManualStudyStore();
+    let changed = false;
+    for (const record of [...store.records]) {
+      if (record.sync_status === "synced") continue;
+      try {
+        const result = await writeManualStudyRecord(record);
+        if (result?.error) continue;
+        const savedRow = result?.data || {};
+        Object.assign(record, savedRow, {
+          source: "manual",
+          session_date: record.session_date || studyRecordDateKey(record),
+          sync_status: "synced",
+          updated_at: savedRow.updated_at || record.updated_at,
+        });
+        changed = true;
+      } catch (error) {
+        console.warn("Manual study sync retry failed.", error);
+        break;
+      }
+    }
+    for (const key of Object.keys(store.deleted || {})) {
+      try {
+        const { error } = await supabase
+          .from("study_sessions")
+          .delete()
+          .eq("idempotency_key", key);
+        if (error) continue;
+        delete store.deleted[key];
+        changed = true;
+      } catch (error) {
+        console.warn("Manual study delete retry failed.", error);
+        break;
+      }
+    }
+    if (changed) {
+      writeManualStudyStore(store);
+      focusRecords = mergeManualStudyRecords(focusRecords);
+      refreshManualStudyViews();
+    }
+  }
+
+  function manualStudyTaskOptions(subjectId, selectedTaskId = "") {
+    const available = tasks.filter(
+      (task) =>
+        task &&
+        !task.routine_id &&
+        (!subjectId || String(task.subject_id) === String(subjectId)),
+    );
+    return [
+      `<option value="">${appLanguage === "ar" ? "بدون مهمة" : "No task"}</option>`,
+      ...available.map(
+        (task) =>
+          `<option value="${escapeHtml(task.id)}" ${String(task.id) === String(selectedTaskId) ? "selected" : ""}>${escapeHtml(task.title)}</option>`,
+      ),
+    ].join("");
+  }
+
+  function refreshManualStudyTaskOptions(selectedTaskId = "") {
+    const subject = document.getElementById("manual-study-subject");
+    const task = document.getElementById("manual-study-task");
+    if (!subject || !task) return;
+    task.innerHTML = manualStudyTaskOptions(subject.value, selectedTaskId);
+  }
+
+  function manualStudyDurationPreview() {
+    const input = document.getElementById("manual-study-minutes");
+    const output = document.getElementById("manual-study-preview");
+    if (!input || !output) return;
+    const minutes = Number(input.value);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      output.textContent =
+        appLanguage === "ar"
+          ? "أدخل عدد دقائق صحيحًا"
+          : "Enter a positive number of minutes";
+      return;
+    }
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    const duration =
+      appLanguage === "ar"
+        ? `${minutes} دقيقة = ${hours}${remainder ? ` س ${remainder} د` : " س"}`
+        : `${minutes} min = ${hours}h${remainder ? ` ${remainder}m` : ""}`;
+    output.textContent = duration;
+  }
+
+  function openManualStudyModal(recordKey = "") {
+    if (!session) {
+      showToast(
+        appLanguage === "ar"
+          ? "سجّل الدخول لتسجيل وقت الدراسة."
+          : "Sign in to log study time.",
+      );
+      openModal(document.getElementById("auth-modal"));
+      return;
+    }
+    if (!subjects.length) {
+      showToast(
+        appLanguage === "ar"
+          ? "أضف مادة أولًا، ثم سجّل وقت الدراسة."
+          : "Add a subject first, then log study time.",
+      );
+      return;
+    }
+    const record = recordKey
+      ? focusRecords.find((item) => studyRecordKey(item) === recordKey)
+      : null;
+    if (recordKey && !record) {
+      showToast(
+        appLanguage === "ar" ? "لم يتم العثور على الجلسة." : "Session not found.",
+      );
+      return;
+    }
+    manualStudyEditingKey = record ? studyRecordKey(record) : null;
+    const form = document.getElementById("manual-study-form");
+    if (form) form.reset();
+    const modal = document.getElementById("manual-study-modal");
+    const title = document.getElementById("manual-study-title");
+    const submit = document.getElementById("manual-study-submit");
+    if (title) {
+      title.textContent = record
+        ? appLanguage === "ar"
+          ? "تعديل جلسة الدراسة"
+          : "Edit study session"
+        : appLanguage === "ar"
+          ? "تسجيل وقت الدراسة"
+          : "Log study time";
+    }
+    if (submit) {
+      submit.textContent = record
+        ? appLanguage === "ar"
+          ? "حفظ التعديل"
+          : "Save changes"
+        : appLanguage === "ar"
+          ? "حفظ الجلسة"
+          : "Save session";
+    }
+    const subjectSelect = document.getElementById("manual-study-subject");
+    if (subjectSelect) {
+      subjectSelect.innerHTML = [
+        `<option value="">${appLanguage === "ar" ? "اختر مادة" : "Choose a subject"}</option>`,
+        ...subjects.map(
+          (subject) =>
+            `<option value="${escapeHtml(subject.id)}">${escapeHtml(subject.name)}</option>`,
+        ),
+      ].join("");
+      subjectSelect.value = record?.subject_id || "";
+    }
+    const dateInput = document.getElementById("manual-study-date");
+    if (dateInput) {
+      dateInput.value = record
+        ? studyRecordDateKey(record)
+        : dateKey(new Date());
+    }
+    const minutesInput = document.getElementById("manual-study-minutes");
+    if (minutesInput) {
+      minutesInput.value = record
+        ? Math.max(1, Math.round(Number(record.duration_seconds || 0) / 60))
+        : "";
+    }
+    const notesInput = document.getElementById("manual-study-notes");
+    if (notesInput) notesInput.value = record?.notes || "";
+    refreshManualStudyTaskOptions(record?.task_id || "");
+    manualStudyDurationPreview();
+    const error = document.getElementById("manual-study-error");
+    if (error) error.textContent = "";
+    openModal(modal);
+    window.setTimeout(() => minutesInput?.focus(), 30);
+  }
+
+  async function saveManualStudySession() {
+    if (manualStudySaving) return false;
+    const errorEl = document.getElementById("manual-study-error");
+    if (errorEl) errorEl.textContent = "";
+    if (!session) {
+      openModal(document.getElementById("auth-modal"));
+      return false;
+    }
+    manualStudySaving = true;
+    const submitButton = document.getElementById("manual-study-submit");
+    if (submitButton) submitButton.disabled = true;
+    try {
+      const minutes = Number(
+        document.getElementById("manual-study-minutes")?.value,
+      );
+      const subjectId = document.getElementById("manual-study-subject")?.value;
+      const taskId = document.getElementById("manual-study-task")?.value || "";
+      const dateValue =
+        document.getElementById("manual-study-date")?.value || "";
+      const notes = String(
+        document.getElementById("manual-study-notes")?.value || "",
+      ).trim();
+      const fail = (message) => {
+        if (errorEl) errorEl.textContent = message;
+        showToast(message);
+        return false;
+      };
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
+        return fail(
+          appLanguage === "ar"
+            ? "أدخل عدد دقائق صحيحًا بين 1 و1440."
+            : "Enter a whole number of minutes between 1 and 1,440.",
+        );
+      const subject = subjects.find(
+        (item) => String(item.id) === String(subjectId),
+      );
+      if (!subject)
+        return fail(
+          appLanguage === "ar"
+            ? "اختر مادة موجودة."
+            : "Choose an existing subject.",
+        );
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue))
+        return fail(
+          appLanguage === "ar" ? "اختر تاريخًا صحيحًا." : "Choose a valid date.",
+        );
+      if (taskId) {
+        const task = tasks.find((item) => String(item.id) === String(taskId));
+        if (!task || String(task.subject_id || "") !== String(subjectId)) {
+          return fail(
+            appLanguage === "ar"
+              ? "المهمة لا تنتمي إلى هذه المادة."
+              : "That task does not belong to this subject.",
+          );
+        }
+      }
+      const existing = manualStudyEditingKey
+        ? focusRecords.find(
+            (item) => studyRecordKey(item) === manualStudyEditingKey,
+          )
+        : null;
+      const [year, month, day] = dateValue.split("-").map(Number);
+      const started = new Date(year, month - 1, day, 12, 0, 0, 0);
+      if (Number.isNaN(started.getTime()) || dateKey(started) !== dateValue)
+        return fail(
+          appLanguage === "ar" ? "اختر تاريخًا صحيحًا." : "Choose a valid date.",
+        );
+      const ended = new Date(started.getTime() + minutes * 60000);
+      const record = {
+        id: existing?.id || focusId(),
+        user_id: session.user.id,
+        idempotency_key:
+          existing?.idempotency_key ||
+          `manual:${session.user.id}:${focusId()}`,
+        session_type: "focus",
+        started_at: started.toISOString(),
+        ended_at: ended.toISOString(),
+        duration_seconds: minutes * 60,
+        completed: true,
+        subject_id: subject.id,
+        task_id: taskId || null,
+        source: "manual",
+        session_date: dateValue,
+        notes: notes || null,
+        updated_at: new Date().toISOString(),
+        sync_status: "pending",
+      };
+      const task = taskId
+        ? tasks.find((item) => String(item.id) === String(taskId))
+        : null;
+      const summary = `${minutes} min · ${subject.name}${task ? ` · ${task.title}` : ""}`;
+      const result = await persistManualStudyRecord(record);
+      if (!result.ok) {
+        showToast(
+          appLanguage === "ar"
+            ? "تعذر حفظ الجلسة الآن."
+            : "Could not save the session right now.",
+        );
+        return false;
+      }
+      closeModal(document.getElementById("manual-study-modal"));
+      manualStudyEditingKey = null;
+      if (result.queued || result.offline) {
+        showToast(
+          appLanguage === "ar"
+            ? `تم الحفظ على هذا الجهاز (${summary}). ستتم المزامنة عند الاتصال.`
+            : `Saved on this device (${summary}). It will sync when you reconnect.`,
+        );
+      } else {
+        showToast(
+          appLanguage === "ar"
+            ? `تم تسجيل ${summary} في ${dateValue}.`
+            : `Logged ${summary} on ${dateValue}.`,
+        );
+      }
+      return true;
+    } finally {
+      manualStudySaving = false;
+      if (submitButton) submitButton.disabled = false;
+    }
+  }
+
+  async function deleteManualStudyRecord(recordKey) {
+    const record = focusRecords.find(
+      (item) => studyRecordKey(item) === recordKey,
+    );
+    if (!record || !isManualStudyRecord(record)) return;
+    if (
+      !window.confirm(
+        appLanguage === "ar"
+          ? "حذف جلسة الدراسة هذه من هذا الجهاز والحساب؟"
+          : "Delete this study session from this device and your account?",
+      )
+    )
+      return;
+    const store = readManualStudyStore();
+    store.records = store.records.filter(
+      (item) => studyRecordKey(item) !== recordKey,
+    );
+    store.deleted[recordKey] = new Date().toISOString();
+    writeManualStudyStore(store);
+    focusRecords = focusRecords.filter(
+      (item) => studyRecordKey(item) !== recordKey,
+    );
+    refreshManualStudyViews();
+    if (!session) return;
+    if (
+      navigator.onLine === false ||
+      window.StudyZoneOffline?.isOnline?.() === false
+    ) {
+      await window.StudyZoneOffline?.queueTableDelete?.(
+        "study_sessions",
+        { idempotency_key: recordKey },
+        { idempotency_key: recordKey },
+      );
+      showToast(
+        appLanguage === "ar"
+          ? "تم الحذف على هذا الجهاز. ستتم المزامنة عند الاتصال."
+          : "Deleted on this device. It will sync when you reconnect.",
+      );
+      return;
+    }
+    try {
+      const { error } = await supabase
+        .from("study_sessions")
+        .delete()
+        .eq("idempotency_key", recordKey);
+      if (error) throw error;
+      const latest = readManualStudyStore();
+      delete latest.deleted[recordKey];
+      writeManualStudyStore(latest);
+      showToast(appLanguage === "ar" ? "تم حذف الجلسة." : "Session deleted.");
+    } catch (error) {
+      console.error("Could not delete manual study session.", error);
+      showToast(
+        appLanguage === "ar"
+          ? "تم الحذف محليًا. ستتم إعادة المحاولة عند الاتصال."
+          : "Deleted locally. It will retry when you reconnect.",
+      );
+    }
   }
 
   function renderFocusChart(days, text) {
@@ -11152,7 +11661,12 @@
     const task = tasks.find(
       (item) => String(item.id) === String(record.task_id),
     )?.title;
-    const date = new Date(record.ended_at || record.started_at);
+    const manual = isManualStudyRecord(record);
+    const recordKey = studyRecordKey(record);
+    const sessionDate = studyRecordDateKey(record);
+    const date = sessionDate
+      ? new Date(`${sessionDate}T12:00:00`)
+      : new Date(record.ended_at || record.started_at);
     const label = new Intl.DateTimeFormat(focusLocale(), {
       month: "short",
       day: "numeric",
@@ -11160,7 +11674,14 @@
       minute: "2-digit",
     }).format(date);
     const duration = `${new Intl.NumberFormat(focusLocale()).format(Math.floor(Number(record.duration_seconds || 0) / 60))} ${text.mins}`;
-    return `<article class="focus-history-row ${record.completed ? "" : "incomplete"}"><span class="focus-history-type ${escapeHtml(record.session_type)}" aria-hidden="true">${record.session_type === "focus" ? "◷" : "☕"}</span><div class="focus-history-details"><strong>${escapeHtml(focusSessionTypeLabel(record.session_type, text))}</strong><small dir="auto">${escapeHtml(task || subject || text.emptySubject)}</small></div><time>${escapeHtml(label)}</time><span class="focus-history-duration" dir="ltr">${escapeHtml(duration)}</span></article>`;
+    const sourceLabel = manual
+      ? appLanguage === "ar"
+        ? "يدوي"
+        : "Manual"
+      : appLanguage === "ar"
+        ? "بومودورو"
+        : "Pomodoro";
+    return `<article class="focus-history-row ${record.completed ? "" : "incomplete"} ${manual ? "manual-study-row" : ""}"><span class="focus-history-type ${escapeHtml(record.session_type)}" aria-hidden="true">${manual ? "✎" : record.session_type === "focus" ? "◷" : "☕"}</span><div class="focus-history-details"><strong>${escapeHtml(focusSessionTypeLabel(record.session_type, text))} <small class="manual-source-badge">${sourceLabel}</small></strong><small dir="auto">${escapeHtml(task || subject || text.emptySubject)}</small></div><time>${escapeHtml(label)}</time><span class="focus-history-duration" dir="ltr">${escapeHtml(duration)}</span>${manual ? `<span class="manual-study-actions"><button class="text-button" data-action="manual-study-edit" data-id="${escapeHtml(recordKey)}">${appLanguage === "ar" ? "تعديل" : "Edit"}</button><button class="text-button" data-action="manual-study-delete" data-id="${escapeHtml(recordKey)}">${appLanguage === "ar" ? "حذف" : "Delete"}</button></span>` : ""}</article>`;
   }
 
   function renderFocusSettings(text) {
@@ -11261,12 +11782,13 @@
           new Date(b.ended_at || b.started_at) -
           new Date(a.ended_at || a.started_at),
       )
-      .slice(0, 6);
+      .slice(0, 10);
     const historyRows = history
       .map((record) => renderFocusHistoryRow(record, t))
       .join("");
     return `<section class="focus-page ${distractionFree ? "distraction-free" : ""}" data-session-type="${focusSession.type}" data-session-status="${focusSession.status}" data-clock-size="${escapeHtml(focusSettings.clockSize)}">
       <header class="page-heading focus-heading"><div><p class="eyebrow">${t.eyebrow}</p><h1>${t.title}</h1><p class="page-subtitle">${t.subtitle}</p></div><div class="focus-heading-actions">
+        <button class="button button-primary button-small" data-action="manual-study-open">＋ ${appLanguage === "ar" ? "تسجيل دراسة" : "Log study"}</button>
         <button class="button button-secondary button-small" data-action="focus-prep-open">${appLanguage === "ar" ? "تجهيز الجلسة" : "Prepare session"}</button>
         <button class="button button-secondary button-small" data-action="focus-distraction-log">${appLanguage === "ar" ? "تشتّت" : "Distracted"}</button>
         <button class="button button-secondary button-small" data-action="focus-fullscreen">${appLanguage === "ar" ? "ملء الشاشة" : "Full screen"}</button>
@@ -11382,13 +11904,14 @@
 
     analyticsMode = analyticsRange === "yearly" || analyticsRange === "monthly" ? "months" : "days";
 
-    // ---- Filter focus records by range ----
-    const recordsInRange = focusRecords.filter((record) => {
-      if (!record.completed || record.session_type !== "focus") return false;
-      const ended = new Date(record.ended_at || record.started_at);
-      const key = dateKey(ended);
-      return key >= rangeStartKey && key <= rangeEndKey;
-    });
+    // ---- Filter focus records by range (manual + Pomodoro, de-duplicated) ----
+    const recordsInRange = uniqueStudyRecords(
+      focusRecords.filter((record) => {
+        if (!record.completed || record.session_type !== "focus") return false;
+        const key = studyRecordDateKey(record);
+        return key >= rangeStartKey && key <= rangeEndKey;
+      }),
+    );
 
     const totalFocusSeconds = recordsInRange.reduce(
       (sum, r) => sum + Number(r.duration_seconds || 0),
@@ -11398,6 +11921,111 @@
     const avgSessionMinutes = focusSessionsCount
       ? Math.round(totalFocusSeconds / focusSessionsCount / 60)
       : 0;
+
+    // ---- Daily / weekly / monthly totals (all sources, no double counting) ----
+    const todayStatsKey = dateKey(startOfToday);
+    const weekStatsStart = startOfLocalDay(
+      addLocalDays(now, -((now.getDay() + 6) % 7)),
+    );
+    const monthStatsStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const allCompletedRecords = uniqueStudyRecords(
+      focusRecords.filter(
+        (record) => record.completed && record.session_type === "focus",
+      ),
+    );
+    const secondsSince = (startDate) => {
+      const startKey = dateKey(startDate);
+      return allCompletedRecords
+        .filter((record) => {
+          const key = studyRecordDateKey(record);
+          return key && key >= startKey && key <= todayStatsKey;
+        })
+        .reduce((sum, record) => sum + Number(record.duration_seconds || 0), 0);
+    };
+    const todayTotalSeconds = secondsSince(startOfToday);
+    const weekTotalSeconds = secondsSince(weekStatsStart);
+    const monthTotalSeconds = secondsSince(monthStatsStart);
+
+    // ---- Subject distribution ----
+    const subjectDistribution = new Map();
+    recordsInRange.forEach((record) => {
+      const key = record.subject_id || "__none__";
+      subjectDistribution.set(
+        key,
+        (subjectDistribution.get(key) || 0) + Number(record.duration_seconds || 0),
+      );
+    });
+    const subjectTotalSeconds = [...subjectDistribution.values()].reduce(
+      (sum, value) => sum + value,
+      0,
+    );
+    const subjectDistributionRows = [...subjectDistribution.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([subjectId, seconds]) => {
+        const percent = subjectTotalSeconds
+          ? Math.round((seconds / subjectTotalSeconds) * 100)
+          : 0;
+        const label =
+          subjectId === "__none__"
+            ? appLanguage === "ar"
+              ? "بدون مادة"
+              : "No subject"
+            : subjectName(subjectId);
+        return `<div class="subject-distribution-row"><div class="subject-distribution-head"><strong dir="auto">${escapeHtml(label)}</strong><span dir="ltr">${escapeHtml(formatFocusDuration(seconds, focusText[appLanguage]))} · ${percent}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div></div>`;
+      })
+      .join("");
+
+    // ---- Time per task ----
+    const taskDistribution = new Map();
+    recordsInRange.forEach((record) => {
+      const key = record.task_id || "__none__";
+      taskDistribution.set(
+        key,
+        (taskDistribution.get(key) || 0) + Number(record.duration_seconds || 0),
+      );
+    });
+    const taskDistributionRows = [...taskDistribution.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([taskId, seconds]) => {
+        const label =
+          taskId === "__none__"
+            ? appLanguage === "ar"
+              ? "بدون مهمة"
+              : "No task"
+            : tasks.find((task) => String(task.id) === String(taskId))?.title ||
+              (appLanguage === "ar" ? "مهمة محذوفة" : "Deleted task");
+        return `<div class="focus-history-row"><div class="focus-history-details"><strong dir="auto">${escapeHtml(label)}</strong><small>${appLanguage === "ar" ? "وقت الدراسة" : "Study time"}</small></div><span class="focus-history-duration" dir="ltr">${escapeHtml(formatFocusDuration(seconds, focusText[appLanguage]))}</span></div>`;
+      })
+      .join("");
+
+    // ---- Combined session log ----
+    const sessionLogRows = recordsInRange
+      .slice()
+      .sort(
+        (a, b) =>
+          String(studyRecordDateKey(b)).localeCompare(
+            String(studyRecordDateKey(a)),
+          ) ||
+          new Date(b.ended_at || b.started_at || 0) -
+            new Date(a.ended_at || a.started_at || 0),
+      )
+      .map((record) => {
+        const manual = isManualStudyRecord(record);
+        const key = studyRecordKey(record);
+        const subject = record.subject_id
+          ? subjectName(record.subject_id)
+          : appLanguage === "ar"
+            ? "بدون مادة"
+            : "No subject";
+        const task = record.task_id
+          ? tasks.find((item) => String(item.id) === String(record.task_id))
+              ?.title
+          : "";
+        const label = `${studyRecordDateKey(record)} · ${manual ? (appLanguage === "ar" ? "يدوي" : "Manual") : appLanguage === "ar" ? "بومودورو" : "Pomodoro"}`;
+        return `<article class="focus-history-row ${manual ? "manual-study-row" : ""}"><span class="focus-history-type" aria-hidden="true">${manual ? "✎" : "◷"}</span><div class="focus-history-details"><strong dir="auto">${escapeHtml(subject)}${task ? ` · ${escapeHtml(task)}` : ""}</strong><small dir="auto">${escapeHtml(label)}</small></div><span class="focus-history-duration" dir="ltr">${escapeHtml(formatFocusDuration(Number(record.duration_seconds || 0), focusText[appLanguage]))}</span>${manual ? `<span class="manual-study-actions"><button class="text-button" data-action="manual-study-edit" data-id="${escapeHtml(key)}">${appLanguage === "ar" ? "تعديل" : "Edit"}</button><button class="text-button" data-action="manual-study-delete" data-id="${escapeHtml(key)}">${appLanguage === "ar" ? "حذف" : "Delete"}</button></span>` : ""}</article>`;
+      })
+      .join("");
 
     // ---- Filter tasks by range ----
     const tasksInRange = tasks.filter((task) => {
@@ -11434,7 +12062,7 @@
 
     // ---- Study streak (consecutive days with activity) ----
     const activeDays = new Set(
-      recordsInRange.map((r) => dateKey(new Date(r.ended_at || r.started_at))),
+      recordsInRange.map((r) => studyRecordDateKey(r)).filter(Boolean),
     );
     let streak = 0;
     let cursor = new Date(rangeEnd);
@@ -11451,7 +12079,7 @@
       const day = addLocalDays(rangeStart, i);
       const key = dateKey(day);
       const seconds = recordsInRange
-        .filter((r) => dateKey(new Date(r.ended_at || r.started_at)) === key)
+        .filter((r) => studyRecordDateKey(r) === key)
         .reduce((sum, r) => sum + Number(r.duration_seconds || 0), 0);
       const completed = tasksInRange.filter(
         (t) => t.status === "completed" && taskEndKey(t) === key,
@@ -11679,7 +12307,7 @@
       <div class="sz-hm-tooltip" data-heatmap-tooltip hidden></div>
     </section>`;
 
-    return `${pageHeading("YOUR STUDY PATTERNS", "Analytics", "Understand your study habits without losing sight of the bigger picture.", `<div class="analytics-controls"><label>${appLanguage === "ar" ? "النطاق الزمني" : "Time range"}<select id="analytics-range">${rangeOptions}</select></label>${weekStartUI}${customRangeUI}<label>${appLanguage === "ar" ? "المؤشر" : "Metric"}<select id="analytics-metric" data-sz-control>${analyticsMetricOptions}</select></label><label>${appLanguage === "ar" ? "نوع النشاط" : "Activity type"}<select id="analytics-activity-type">${heatmapTypeOptions}</select></label><label>${appLanguage === "ar" ? "السنة" : "Year"}<select id="analytics-heatmap-year">${heatmapYearOptions}</select></label><button class="button button-secondary button-small" data-action="analytics-export">${appLanguage === "ar" ? "تصدير" : "Export"}</button></div>`)}
+    return `${pageHeading("YOUR STUDY PATTERNS", "Analytics", "Understand your study habits without losing sight of the bigger picture.", `<div class="analytics-controls"><label>${appLanguage === "ar" ? "النطاق الزمني" : "Time range"}<select id="analytics-range">${rangeOptions}</select></label>${weekStartUI}${customRangeUI}<label>${appLanguage === "ar" ? "المؤشر" : "Metric"}<select id="analytics-metric" data-sz-control>${analyticsMetricOptions}</select></label><label>${appLanguage === "ar" ? "نوع النشاط" : "Activity type"}<select id="analytics-activity-type">${heatmapTypeOptions}</select></label><label>${appLanguage === "ar" ? "السنة" : "Year"}<select id="analytics-heatmap-year">${heatmapYearOptions}</select></label><button class="button button-primary button-small" data-action="manual-study-open">＋ ${appLanguage === "ar" ? "تسجيل دراسة" : "Log study"}</button><button class="button button-secondary button-small" data-action="analytics-export">${appLanguage === "ar" ? "تصدير" : "Export"}</button></div>`)}
     <section class="panel section-spacer" data-analytics-chart-panel>
       <div class="analytics-chart-head">
         <div>
@@ -11705,11 +12333,27 @@
       ${statCard("TASK COMPLETION", `${taskRate}%`, ` ${completedTasks.length} of ${tasksInRange.length} tasks`, "✓")}
       ${statCard("STUDY STREAK", `${streak} ${appLanguage === "ar" ? "اليوم" : "day"}${streak !== 1 ? appLanguage === "ar" ? "أيام" : "s" : ""}`, streak > 0 ? appLanguage === "ar" ? "أيام متتالية" : "consecutive days" : " No activity yet", "↗")}
     </div>
+    <div class="grid stats-grid section-spacer">
+      ${statCard(appLanguage === "ar" ? "اليوم" : "TODAY", formatFocusDuration(todayTotalSeconds, focusText[appLanguage]), appLanguage === "ar" ? "إجمالي الدراسة" : "total study time", "◷")}
+      ${statCard(appLanguage === "ar" ? "هذا الأسبوع" : "THIS WEEK", formatFocusDuration(weekTotalSeconds, focusText[appLanguage]), appLanguage === "ar" ? "من الاثنين" : "since Monday", "⌁")}
+      ${statCard(appLanguage === "ar" ? "هذا الشهر" : "THIS MONTH", formatFocusDuration(monthTotalSeconds, focusText[appLanguage]), appLanguage === "ar" ? "الشهر الحالي" : "current month", "↗")}
+    </div>
     ${heatmapPanel}
     <div class="grid dashboard-grid">
       <section class="panel">${panelHeading(chartTitle, rangeLabel)}<div class="analytics-bars-scroll"><div class="focus-chart analytics-bars" role="img" aria-label="${escapeHtml(chartTitle)}" style="grid-template-columns:repeat(${Math.max(1, chartData.length)},minmax(16px,1fr))">${bars}</div></div></section>
       <section class="panel">${panelHeading(appLanguage === "ar" ? "أكثر مادة" : "Top subject", appLanguage === "ar" ? "بناءً على وقت التركيز" : "Based on focus time")}<div class="metric-large">${escapeHtml(topSubject)}</div><p class="metric-caption">${appLanguage === "ar" ? "أكثر مادة قضيتم فيها وقتًا" : "Subject with most focus time in range"}</p></section>
     </div>
+    <div class="grid dashboard-grid section-spacer">
+      <section class="panel">${panelHeading(appLanguage === "ar" ? "توزيع الوقت حسب المادة" : "Time by subject", appLanguage === "ar" ? "يدوي + بومودورو" : "Manual + Pomodoro")}
+        ${subjectDistributionRows || `<div class="empty-state">${appLanguage === "ar" ? "لا يوجد وقت دراسة في هذا النطاق." : "No study time in this range."}</div>`}
+      </section>
+      <section class="panel">${panelHeading(appLanguage === "ar" ? "الوقت حسب المهمة" : "Time by task", appLanguage === "ar" ? "أعلى المهام" : "Top tasks")}
+        ${taskDistributionRows || `<div class="empty-state">${appLanguage === "ar" ? "لا توجد جلسات مرتبطة بمهام." : "No task-linked sessions yet."}</div>`}
+      </section>
+    </div>
+    <section class="panel section-spacer">${panelHeading(appLanguage === "ar" ? "سجل الجلسات" : "Session log", `${focusSessionsCount} ${appLanguage === "ar" ? "جلسة" : "sessions"} · ${rangeLabel}`)}
+      ${sessionLogRows || `<div class="empty-state"><strong>${appLanguage === "ar" ? "لا توجد جلسات" : "No sessions yet"}</strong>${appLanguage === "ar" ? "سجّل وقت الدراسة يدويًا أو ابدأ مؤقت التركيز." : "Log study time manually or start the focus timer."}</div>`}
+    </section>
     <section class="panel section-spacer">${panelHeading(appLanguage === "ar" ? "إنجاز المهام" : "Task completion", appLanguage === "ar" ? "المهام المكتملة في النطاق" : "Completed tasks in range")}
       ${taskRate > 0 ? `<div class="progress-track"><div class="progress-fill" style="width:${taskRate}%"></div></div><span class="metric-large">${taskRate}%<small> · ${completedTasks.length} / ${tasksInRange.length}</small></span>` : `<div class="empty-state">${appLanguage === "ar" ? "لا توجد مهام في هذا النطاق" : "No tasks in this range"}</div>`}
       ${overdueTasks.length ? `<p class="data-caption">${appLanguage === "ar" ? "مهام متأخرة" : "Overdue tasks"}: ${overdueTasks.length}</p>` : ""}
@@ -15549,8 +16193,8 @@
     const displayName =
       accountProfile?.display_name ||
       session?.user?.user_metadata?.full_name ||
-      "Alex Morgan";
-    const email = session?.user?.email || "Student account";
+      "Student";
+    const email = session?.user?.email || "Not signed in";
     const timezone =
       accountProfile?.timezone ||
       Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -17662,11 +18306,11 @@
     const name =
       accountProfile?.display_name ||
       user?.user_metadata?.full_name ||
-      (user?.email ? user.email.split("@")[0] : "Alex Morgan");
+      (user?.email ? user.email.split("@")[0] : "Student");
     const initialsText = initials(name);
     document.getElementById("user-name").textContent = name;
     document.getElementById("user-email").textContent =
-      user?.email || "Student account";
+      user?.email || "Not signed in";
     document.querySelectorAll(".avatar").forEach((avatar) => {
       if (accountProfile?.avatar_display_url) {
         const image = document.createElement("img");
@@ -17701,8 +18345,8 @@
       user
         ? "Supabase connected"
         : supabase
-          ? "Supabase ready"
-          : "Demo workspace",
+          ? "Signed out"
+          : "Not configured",
       Boolean(user),
     );
     translateInterface();
@@ -18178,21 +18822,25 @@
 
   function resetAccountWorkspacePreview() {
     accountProfile = null;
-    activity = previewActivity;
-    schedule = previewSchedule;
-    goals = previewGoals;
-    examResults = previewExamResults;
-    sampleFiles = previewFiles;
-    notes = readLocalNotes();
-    routines = readLocalJson(routinesStorageKey, []);
-    routineDays = readLocalJson(routineDaysStorageKey, []);
-    routinesLoaded = true;
+    // Signed-out state is a real empty workspace, never a demo preview. No
+    // cached rows from the previous account are read back into memory.
+    activity = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+      (day) => ({ day, hours: 0 }),
+    );
+    schedule = [];
+    goals = [];
+    examResults = [];
+    sampleFiles = [];
+    notes = [];
+    routines = [];
+    routineDays = [];
+    routinesLoaded = false;
     routinesSupported = true;
     routinesError = "";
-    journalEntries = readLocalJson(journalStorageKey, []);
+    journalEntries = [];
     journalLoaded = false;
     journalSupported = true;
-    focusDistractions = readLocalJson(distractionStorageKey, []);
+    focusDistractions = [];
     distractionsSupported = true;
     teams = [];
     teamMembers = [];
@@ -20398,6 +21046,27 @@
     const name = String(formData.get("name") || "").trim();
     const button = document.getElementById("auth-submit");
     const errorEl = document.getElementById("auth-error");
+    if (authRecoveryMode) {
+      if (password.length < 6) {
+        errorEl.textContent = "Use at least 6 characters for the new password.";
+        translateInterface();
+        return;
+      }
+      button.disabled = true;
+      errorEl.textContent = "";
+      const { error } = await supabase.auth.updateUser({ password });
+      button.disabled = false;
+      if (error) {
+        errorEl.textContent = error.message;
+        translateInterface();
+        return;
+      }
+      authRecoveryMode = false;
+      setAuthRecoveryUi(false);
+      closeModal(document.getElementById("auth-modal"));
+      showToast("Password updated. You are signed in.");
+      return;
+    }
     button.disabled = true;
     errorEl.textContent = "";
     const result =
@@ -20461,10 +21130,8 @@
     if (!supabase) {
       session = null;
       updateUserUi();
-      if (!localStorage.getItem(authPromptStorageKey)) {
-        openModal(document.getElementById("auth-modal"));
-        localStorage.setItem(authPromptStorageKey, "seen");
-      }
+      openModal(document.getElementById("auth-modal"));
+      localStorage.setItem(authPromptStorageKey, "seen");
       if (currentPage === "admin") await verifyAdminAccess();
       return;
     }
@@ -20491,7 +21158,7 @@
     if (error) {
       console.error("Could not restore the Supabase session.", error);
       showToast(`Could not restore session: ${error.message}`);
-      if (!data.session && !localStorage.getItem(authPromptStorageKey)) {
+      if (!data.session) {
         openModal(document.getElementById("auth-modal"));
         localStorage.setItem(authPromptStorageKey, "seen");
       }
@@ -20503,7 +21170,9 @@
     window.StudyZoneFlashcards?.syncSession?.(session);
     window.StudyZoneOffline?.setUser?.(session?.user?.id || null);
     if (session) localStorage.setItem(authPromptStorageKey, "seen");
-    else if (!localStorage.getItem(authPromptStorageKey)) {
+    else {
+      // No real or locally stored session: open authentication immediately.
+      // There is no anonymous/demo identity to fall back to.
       openModal(document.getElementById("auth-modal"));
       localStorage.setItem(authPromptStorageKey, "seen");
     }
@@ -20530,6 +21199,7 @@
       }
     }
     supabase.auth.onAuthStateChange((event, nextSession) => {
+      const recoveryEvent = event === "PASSWORD_RECOVERY";
       let next = nextSession;
       // Offline-first: an INITIAL_SESSION emission that arrives while offline must
       // not wipe a locally stored session back to the unauthenticated fallback.
@@ -20551,6 +21221,13 @@
         userId: session?.user?.id || null,
       };
       updateUserUi();
+      if (recoveryEvent) {
+        openModal(document.getElementById("auth-modal"));
+        setAuthRecoveryUi(true);
+        const errorEl = document.getElementById("auth-error");
+        if (errorEl)
+          errorEl.textContent = "";
+      }
       if (currentPage === "admin") render();
       if (session) {
         syncNativePushRegistration();
@@ -20580,36 +21257,7 @@
         adminAuthorization = { status: "denied", userId: null };
         if (currentPage === "admin") denyAdminRoute(false);
         tasks = readLocalTasks();
-        subjects = [
-          {
-            id: "subject-calculus",
-            name: "Calculus II",
-            color: "#6b7280",
-            credits: 4,
-            progress: 72,
-          },
-          {
-            id: "subject-algorithms",
-            name: "Algorithms",
-            color: "#75CDB1",
-            credits: 3,
-            progress: 81,
-          },
-          {
-            id: "subject-biology",
-            name: "Biology",
-            color: "#9ECDAF",
-            credits: 3,
-            progress: 64,
-          },
-          {
-            id: "subject-history",
-            name: "History",
-            color: "#C1D79D",
-            credits: 2,
-            progress: 55,
-          },
-        ];
+        subjects = [];
         resetAccountWorkspacePreview();
         document.getElementById("feature-modal")?.setAttribute("hidden", "");
         userNotifications = [];
@@ -20621,10 +21269,34 @@
         rewardSummary = null;
         earnedAchievements = [];
         focusLoadedIdentity = "";
+        setAuthRecoveryUi(false);
+        openModal(document.getElementById("auth-modal"));
         render();
         void loadFocusData(true);
       }
     });
+  }
+
+  function setAuthRecoveryUi(enabled) {
+    authRecoveryMode = Boolean(enabled);
+    const tabs = document.getElementById("auth-tabs");
+    const forgot = document.getElementById("auth-forgot-password");
+    const label = document.getElementById("auth-password-label");
+    const submit = document.getElementById("auth-submit");
+    const signupOnly = document.querySelector(".signup-only");
+    const password = document.querySelector('#auth-form [name="password"]');
+    if (tabs) tabs.hidden = Boolean(enabled);
+    if (forgot) forgot.hidden = Boolean(enabled);
+    if (signupOnly) signupOnly.hidden = enabled || authMode !== "signup";
+    if (label) label.textContent = enabled ? "New password" : "Password";
+    if (password) {
+      password.autocomplete = enabled ? "new-password" : "current-password";
+    }
+    if (submit) {
+      submit.innerHTML = enabled
+        ? "Update password <span>→</span>"
+        : `${authMode === "signup" ? "Create account" : "Sign in"} <span>→</span>`;
+    }
   }
 
   function setAuthMode(mode) {
@@ -20634,9 +21306,7 @@
       .forEach((button) =>
         button.classList.toggle("selected", button.dataset.authMode === mode),
       );
-    document.querySelector(".signup-only").hidden = mode !== "signup";
-    document.getElementById("auth-submit").innerHTML =
-      `${mode === "signup" ? "Create account" : "Sign in"} <span>→</span>`;
+    setAuthRecoveryUi(false);
     document.getElementById("auth-error").textContent = "";
     translateInterface();
   }
@@ -20780,7 +21450,7 @@
             "study_sessions",
           );
           if (Array.isArray(cached) && cached.length) {
-            focusRecords = cached;
+            focusRecords = mergeManualStudyRecords(cached);
             focusRecordsIdentity = identity;
           }
         } catch {
@@ -20800,13 +21470,22 @@
       } else if (settingsRow?.focus_settings) {
         focusSettings = normalizeFocusSettings(settingsRow.focus_settings);
       }
-      const { data, error } = await supabase
+      let focusQuery = await supabase
         .from("study_sessions")
-        .select(
-          "id,idempotency_key,session_type,started_at,ended_at,duration_seconds,completed,subject_id,task_id",
-        )
+        .select(STUDY_SESSION_MANUAL_COLUMNS)
         .order("started_at", { ascending: false })
         .limit(500);
+      if (
+        focusQuery.error &&
+        isMissingStudySessionColumn(focusQuery.error)
+      ) {
+        focusQuery = await supabase
+          .from("study_sessions")
+          .select(STUDY_SESSION_BASE_COLUMNS)
+          .order("started_at", { ascending: false })
+          .limit(500);
+      }
+      const { data, error } = focusQuery;
       if (error) {
         focusDataError = error.message;
         console.error("Could not load focus history.", error);
@@ -20819,13 +21498,14 @@
               session.user.id,
               "study_sessions",
             );
-            if (Array.isArray(cached) && cached.length) focusRecords = cached;
+            if (Array.isArray(cached) && cached.length)
+              focusRecords = mergeManualStudyRecords(cached);
           } catch {
             /* cache unavailable */
           }
         }
       } else {
-        focusRecords = data || [];
+        focusRecords = mergeManualStudyRecords(data || []);
         focusRecordsIdentity = identity;
       }
       updateActivityFromFocusRecords();
@@ -20834,6 +21514,7 @@
         for (const record of [...pendingFocusRecords])
           await persistFocusRecord(record);
       }
+      if (!error) await syncManualStudyQueue();
       updateActivityFromFocusRecords();
       if (
         currentPage === "focus" ||
@@ -21208,6 +21889,7 @@
       return true;
     }
     let rpcError;
+    let data = null;
     try {
       const { error: insertError, data: insertedData } = await supabase
         .from("study_sessions")
@@ -22168,6 +22850,12 @@
       const page = target.dataset.id || "dashboard";
       closeModal(document.getElementById("global-search-modal"));
       navigate(page);
+    } else if (target.matches('[data-action="manual-study-open"]')) {
+      openManualStudyModal();
+    } else if (target.matches('[data-action="manual-study-edit"]')) {
+      openManualStudyModal(target.dataset.id || "");
+    } else if (target.matches('[data-action="manual-study-delete"]')) {
+      await deleteManualStudyRecord(target.dataset.id || "");
     } else if (target.matches('[data-action="focus-prep-open"]')) {
       openFocusPrep();
     } else if (target.matches('[data-action="focus-distraction-log"]')) {
@@ -22558,45 +23246,24 @@
       adminUsersRequest += 1;
       adminUsers = [];
       adminUsersTotal = 0;
+      tasks = [];
+      subjects = [];
+      clearAccountWorkspace();
       resetAccountWorkspacePreview();
+      focusRecords = [];
+      pendingFocusRecords = [];
+      focusRecordsIdentity = "";
+      focusLoadedIdentity = "";
       syncWidgetData();
-      subjects = [
-        {
-          id: "subject-calculus",
-          name: "Calculus II",
-          color: "#06D6A0",
-          credits: 4,
-          progress: 72,
-        },
-        {
-          id: "subject-algorithms",
-          name: "Algorithms",
-          color: "#75CDB1",
-          credits: 3,
-          progress: 81,
-        },
-        {
-          id: "subject-biology",
-          name: "Biology",
-          color: "#9ECDAF",
-          credits: 3,
-          progress: 64,
-        },
-        {
-          id: "subject-history",
-          name: "History",
-          color: "#C1D79D",
-          credits: 2,
-          progress: 55,
-        },
-      ];
       userNotifications = [];
       dailyReminderPreference = {
         enabled: false,
         local_time: "09:00",
         timezone: "UTC",
       };
-      closeModal(document.getElementById("auth-modal"));
+      setAuthRecoveryUi(false);
+      setAuthMode("signin");
+      openModal(document.getElementById("auth-modal"));
       updateUserUi();
       if (currentPage === "admin") {
         currentPage = "dashboard";
@@ -23029,6 +23696,49 @@
   document
     .getElementById("auth-form")
     .addEventListener("submit", handleAuthSubmit);
+  document
+    .getElementById("auth-forgot-password")
+    .addEventListener("click", async () => {
+      const errorEl = document.getElementById("auth-error");
+      if (!supabase) {
+        if (errorEl) errorEl.textContent = "Authentication is not configured.";
+        return;
+      }
+      const email = String(
+        document.querySelector('#auth-form [name="email"]')?.value || "",
+      ).trim();
+      if (!email) {
+        if (errorEl)
+          errorEl.textContent = "Enter your email address first.";
+        return;
+      }
+      if (errorEl) errorEl.textContent = "";
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}${window.location.pathname}`,
+      });
+      if (error) {
+        if (errorEl) errorEl.textContent = error.message;
+        return;
+      }
+      showToast(
+        "Password reset email sent. Check your inbox and open the link on this device.",
+      );
+    });
+  document
+    .getElementById("manual-study-form")
+    .addEventListener("submit", async (event) => {
+      event.preventDefault();
+      await saveManualStudySession();
+    });
+  document
+    .getElementById("manual-study-subject")
+    .addEventListener("change", () => refreshManualStudyTaskOptions());
+  document
+    .getElementById("manual-study-minutes")
+    .addEventListener("input", manualStudyDurationPreview);
+  window.addEventListener("online", () => {
+    void syncManualStudyQueue();
+  });
   window.addEventListener("hashchange", () => {
     const { page, params } = parseRoute(window.location.hash);
     const nextPage = page;

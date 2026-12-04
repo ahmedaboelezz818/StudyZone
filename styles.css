@@ -1590,9 +1590,51 @@ body::before {
 }
 .shortcut-list span { margin-inline-start: auto; color: var(--secondary); font-size: 11px; }
 
+/* ---- Manual study log ---- */
+.manual-study-preview {
+  margin: -4px 0 4px;
+  color: var(--color-primary, #06d6a0);
+  font-size: 12px;
+  font-weight: 700;
+}
+.manual-study-modal textarea {
+  resize: vertical;
+  min-height: 58px;
+}
+.manual-source-badge {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-surface-soft);
+  color: var(--secondary);
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.manual-study-actions {
+  display: inline-flex;
+  gap: 4px;
+  margin-inline-start: 6px;
+}
+.manual-study-actions .text-button { font-size: 11px; }
+.subject-distribution-row { margin-bottom: 12px; }
+.subject-distribution-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+.subject-distribution-head span { color: var(--secondary); }
+.focus-history-row.manual-study-row {
+  border-inline-start: 3px solid var(--color-primary, #06d6a0);
+}
+
 @media (max-width: 720px) {
   .weekly-review-grid { grid-template-columns: 1fr; }
   .search-modal { width: 100%; }
   .focus-distraction-summary { justify-content: flex-start; }
+  .manual-study-actions { width: 100%; margin-inline-start: 0; }
 }
 

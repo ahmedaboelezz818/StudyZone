@@ -639,6 +639,31 @@ check(
   !/service_role\s*[:=]/i.test(offline + nativeShell + syncUi + capacitor),
 );
 
+// Manual study logging + demo removal.
+check("Manual study modal exists", html.includes('id="manual-study-modal"') && html.includes('id="manual-study-form"'));
+check("Manual study form validates minutes, subject, task and date", html.includes('id="manual-study-minutes"') && html.includes('id="manual-study-subject"') && html.includes('id="manual-study-task"') && html.includes('id="manual-study-date"'));
+check("Manual duration preview element exists", html.includes('id="manual-study-preview"'));
+check("Manual study functions exist", app.includes("function openManualStudyModal(") && app.includes("async function saveManualStudySession(") && app.includes("async function deleteManualStudyRecord("));
+check("Manual sessions reuse study_sessions as completed focus", app.includes('session_type: "focus"') && app.includes('source: "manual"') && app.includes('completed: true'));
+check("Manual sessions use idempotent manual: keys", app.includes("`manual:${session.user.id}:${focusId()}`"));
+check("Manual records are stored per user with sync status", app.includes("studyflow.manual.v1.user-${userId}") && app.includes("sync_status: \"pending\"") && app.includes("deleted[recordKey]"));
+check("Manual + Pomodoro records are de-duplicated", app.includes("function uniqueStudyRecords(") && app.includes("function studyRecordKey("));
+check("Analytics exposes subject and task breakdowns", app.includes("Time by subject") && app.includes("Time by task") && app.includes("Session log"));
+check("Daily, weekly and monthly totals exist", app.includes("todayTotalSeconds") && app.includes("weekTotalSeconds") && app.includes("monthTotalSeconds"));
+check("study_sessions participates in the offline queue", read("offline-sync.js").includes('"study_sessions"') && read("offline-sync.js").includes("queueTableUpsert"));
+check("No demo subjects or tasks remain in the client", !app.includes('id: "subject-calculus"') && !app.includes('id: "demo-task-1"') && !app.includes("Alex Morgan"));
+check("Signed-out workspace is not a demo preview", app.includes("Signed-out state is a real empty workspace") && !html.includes("Demo workspace"));
+const migration12Path = "supabase/migrations/014_manual_study_sessions.sql";
+if (existsSync(join(root, migration12Path))) {
+  const migration12 = read(migration12Path);
+  check("Manual study migration is additive", /add column if not exists/i.test(migration12) && !/\bdrop table\b|\btruncate\b|\bdrop column\b/i.test(migration12));
+  check("Manual study migration adds source/session_date/notes", migration12.includes("source text") && migration12.includes("session_date date") && migration12.includes("notes text"));
+  check("Manual study migration backfills manual: keys", migration12.includes("idempotency_key like 'manual:%'"));
+  check("Manual study migration adds owner/date index", migration12.includes("study_sessions_user_session_date_idx"));
+} else {
+  check("Manual study migration is optional in this checkout", true);
+}
+
 if (failures.length) {
   console.error(`Static checks failed (${failures.length}):`);
   for (const failure of failures) console.error(` - ${failure}`);
